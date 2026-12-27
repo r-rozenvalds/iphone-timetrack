@@ -51,8 +51,10 @@ jobs:
           test -x "$ext/LiveActivity"
           plutil -p "$ext/Info.plist"
           test "$(plutil -extract NSSupportsLiveActivities raw "$app/Info.plist")" = true
-          # The Stop button only works if the intent's metadata was generated for both.
-          for dir in "$app" "$ext"; do grep -rq StopTimerIntent "$dir/Metadata.appintents"; done
+          # The buttons only work if the intents' metadata was generated for both.
+          for dir in "$app" "$ext"; do
+            for intent in StopTimerIntent PauseTimerIntent; do grep -rq "$intent" "$dir/Metadata.appintents"; done
+          done
       - name: Package unsigned IPA
         run: |
           mkdir -p dist/Payload

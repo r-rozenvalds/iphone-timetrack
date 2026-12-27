@@ -6,7 +6,7 @@ import 'store.dart';
 /// Connects the database, the lock-screen timer and the UI.
 class Tracker extends ChangeNotifier {
   Tracker(this.store, this.live, {this.now = DateTime.now}) {
-    live.onStopped(sync);
+    live.onChanged(sync);
   }
 
   final Store store;
@@ -18,10 +18,7 @@ class Tracker extends ChangeNotifier {
 
   Session? get running => store.running();
 
-  Duration elapsed(Session session) {
-    final d = now().difference(session.start);
-    return d.isNegative ? Duration.zero : d;
-  }
+  Duration elapsed(Session session) => session.worked(now());
 
   /// Lifetime total, including the running session.
   Duration total(Hobby hobby) {
@@ -30,33 +27,24 @@ class Tracker extends ChangeNotifier {
     return session?.hobbyId == hobby.id ? finished + elapsed(session!) : finished;
   }
 
-  Future<void> start(Hobby hobby) async {
-    // A lock-screen stop that has not been applied yet must win over "now".
-    await _applyPendingStop();
-    store.start(hobby.id, now());
-    await _show();
-  }
-
-  Future<void> stop() async {
-    await _applyPendingStop();
-    final session = running;
-    if (session != null) store.stop(session.id, now());
-    await _show();
-  }
+  Future<void> start(Hobby hobby) => _change(() => store.start(hobby.id, now()));
+  Future<void> pause() => _change(() => store.pause(now()));
+  Future<void> resume() => _change(() => store.resume(now()));
+  Future<void> stop() => _change(() => store.stop(now()));
 
   /// Run when the app opens or returns to the foreground.
-  Future<void> sync() async {
-    await _applyPendingStop();
-    await _show();
-  }
+  Future<void> sync() => _change(() {});
 
-  Future<void> _applyPendingStop() async {
-    final stop = await live.pendingStop();
-    if (stop == null) return;
-    // Write first, then clear: if the app dies in between, the stop is applied again harmlessly.
-    store.stop(stop.sessionId, stop.at);
-    await live.clearStop(stop.sessionId);
-    status = 'Stopped from the lock screen (${stop.source})';
+  Future<void> _change(void Function() change) async {
+    // Lock-screen taps happened earlier, so they go first.
+    final (actions, ids) = await live.pendingActions();
+    if (actions.isNotEmpty) {
+      // Write first, then clear: if the app dies in between, they are applied again harmlessly.
+      if (store.apply(actions)) status = 'Updated from the lock screen';
+      await live.clearActions(ids);
+    }
+    change();
+    await _show();
   }
 
   Future<void> _show() async {

@@ -8,9 +8,9 @@ final class LiveActivityPlugin: NSObject, FlutterPlugin {
     let channel = FlutterMethodChannel(name: "timetrack/activity", binaryMessenger: registrar.messenger())
     registrar.addMethodCallDelegate(LiveActivityPlugin(), channel: channel)
     NotificationCenter.default.addObserver(
-      forName: .timerStoppedFromActivity, object: nil, queue: .main
+      forName: .timerChangedFromActivity, object: nil, queue: .main
     ) { _ in
-      channel.invokeMethod("stopped", arguments: nil)
+      channel.invokeMethod("changed", arguments: nil)
     }
   }
 
@@ -27,17 +27,13 @@ final class LiveActivityPlugin: NSObject, FlutterPlugin {
     case "show":
       show(call.arguments as? [String: Any] ?? [:], result)
     case "hide":
-      Self.end { _ in true }
+      // A session stopped on the lock screen keeps its summary there for a few minutes.
+      Self.end(where: Self.isLive)
       result(nil)
-    case "pendingStop":
-      result(Self.pendingStop())
-    case "clearStop":
-      guard let id = call.arguments as? Int else {
-        result(FlutterError(code: "args", message: "session id missing", details: nil))
-        return
-      }
-      PendingStop.clear(sessionId: id)
-      Self.end { $0.attributes.sessionId == id }
+    case "pendingActions":
+      result(Self.pendingActions())
+    case "clearActions":
+      PendingActions.remove(ids: call.arguments as? [String] ?? [])
       result(nil)
     default:
       result(FlutterMethodNotImplemented)
@@ -50,25 +46,31 @@ final class LiveActivityPlugin: NSObject, FlutterPlugin {
 
   private static func end(where matches: (Activity<TimerAttributes>) -> Bool) {
     for activity in Activity<TimerAttributes>.activities where matches(activity) {
-      Task { await activity.end(nil, dismissalPolicy: .immediate) }
+      enqueue { await activity.end(nil, dismissalPolicy: .immediate) }
     }
   }
 
-  private static func pendingStop() -> [String: Any]? {
-    if var stop = PendingStop.load() {
-      stop["source"] = "app"
-      return stop
+  /// Runs ActivityKit calls one after another, so a quick pause and continue cannot arrive swapped.
+  private static var last: Task<Void, Never>?
+  private static func enqueue(_ work: @escaping () async -> Void) {
+    let previous = last
+    last = Task {
+      await previous?.value
+      await work()
     }
-    for activity in Activity<TimerAttributes>.activities {
-      if let ended = activity.content.state.endedAt {
-        return [
-          "sessionId": activity.attributes.sessionId,
-          "endMs": PendingStop.milliseconds(ended),
-          "source": "activity",
-        ]
-      }
+  }
+
+  private static func pendingActions() -> [[String: Any]] {
+    let actions = PendingActions.all()
+    if !actions.isEmpty { return actions }
+    // Fallback: a stop that only reached the activity itself.
+    return Activity<TimerAttributes>.activities.compactMap { activity in
+      guard let ended = activity.content.state.endedAt else { return nil }
+      return [
+        "id": "", "kind": "stop", "sessionId": activity.attributes.sessionId,
+        "atMs": PendingActions.milliseconds(ended), "source": "activity",
+      ]
     }
-    return nil
   }
 
   /// Makes sure exactly one activity is live: the given session's. Safe to call again for the same session.
@@ -80,14 +82,22 @@ final class LiveActivityPlugin: NSObject, FlutterPlugin {
       let startMs = args["startMs"] as? Int,
       let previous = args["previousSeconds"] as? Int,
       let from = args["milestoneFrom"] as? Int,
-      let to = args["milestoneTo"] as? Int
+      let to = args["milestoneTo"] as? Int,
+      let pausedMs = args["pausedMs"] as? Int
     else {
       result(FlutterError(code: "args", message: "bad arguments", details: nil))
       return
     }
     Self.end { !($0.attributes.sessionId == id && Self.isLive($0)) }
-    if Activity<TimerAttributes>.activities.contains(where: { $0.attributes.sessionId == id && Self.isLive($0) }) {
-      result("already showing")
+    let state = TimerAttributes.ContentState(
+      endedAt: nil,
+      pausedAt: (args["pausedAtMs"] as? Int).map { Date(timeIntervalSince1970: Double($0) / 1000) },
+      pausedSeconds: Double(pausedMs) / 1000)
+    if let current = Activity<TimerAttributes>.activities.first(where: {
+      $0.attributes.sessionId == id && Self.isLive($0)
+    }) {
+      Self.enqueue { await current.update(ActivityContent(state: state, staleDate: nil)) }
+      result("showing")
       return
     }
     guard ActivityAuthorizationInfo().areActivitiesEnabled else {
@@ -101,7 +111,7 @@ final class LiveActivityPlugin: NSObject, FlutterPlugin {
     do {
       _ = try Activity.request(
         attributes: attributes,
-        content: ActivityContent(state: TimerAttributes.ContentState(endedAt: nil), staleDate: nil),
+        content: ActivityContent(state: state, staleDate: nil),
         pushType: nil)
       result("showing")
     } catch {

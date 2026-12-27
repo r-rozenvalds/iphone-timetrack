@@ -13,41 +13,64 @@ struct LiveActivityBundle: WidgetBundle {
 struct TimerLiveActivity: Widget {
   var body: some WidgetConfiguration {
     ActivityConfiguration(for: TimerAttributes.self) { context in
-      LockScreenView(attributes: context.attributes, endedAt: context.state.endedAt)
+      LockScreenView(attributes: context.attributes, state: context.state)
         .activityBackgroundTint(Color(red: 0.05, green: 0.05, blue: 0.08))
         .activitySystemActionForegroundColor(.white)
     } dynamicIsland: { context in
       let attributes = context.attributes
-      let endedAt = context.state.endedAt
+      let state = context.state
       return DynamicIsland {
+        // Beside the camera there is only room for short text. Everything else goes below it, away from the
+        // rounded corners, which clip whatever comes too close.
         DynamicIslandExpandedRegion(.leading) {
-          Text(attributes.emoji).font(.system(size: 34)).padding(.leading, 4)
+          HStack(spacing: 6) {
+            Text(attributes.emoji)
+            Text(attributes.name).fontWeight(.semibold)
+          }
+          .font(.subheadline)
+          .lineLimit(1)
+          .minimumScaleFactor(0.7)
+          .padding(.leading, 10)
+          .padding(.top, 4)
         }
         DynamicIslandExpandedRegion(.trailing) {
-          StopButton(attributes: attributes, endedAt: endedAt)
-        }
-        DynamicIslandExpandedRegion(.center) {
-          VStack(spacing: 0) {
-            Text(attributes.name).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-            Elapsed(attributes: attributes, endedAt: endedAt)
-              .font(.system(size: 34, weight: .bold, design: .rounded))
-              .foregroundStyle(attributes.tint)
-              .multilineTextAlignment(.center)
-          }
+          Text(state.caption ?? "Next: \(Int(attributes.milestoneTo / 3600))h")
+            .font(.subheadline)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .padding(.trailing, 10)
+            .padding(.top, 4)
         }
         DynamicIslandExpandedRegion(.bottom) {
-          Milestone(attributes: attributes, endedAt: endedAt)
+          VStack(spacing: 10) {
+            HStack(spacing: 10) {
+              Elapsed(attributes: attributes, state: state)
+                .font(.system(size: 36, weight: .bold, design: .rounded))
+                .foregroundStyle(attributes.tint)
+              Spacer(minLength: 0)
+              Controls(attributes: attributes, state: state, size: 42)
+            }
+            MilestoneBar(attributes: attributes, state: state)
+          }
+          .padding(.horizontal, 12)
+          .padding(.top, 2)
+          .padding(.bottom, 10)
         }
       } compactLeading: {
         Text(attributes.emoji)
       } compactTrailing: {
-        Elapsed(attributes: attributes, endedAt: endedAt)
+        Elapsed(attributes: attributes, state: state)
           .font(.system(size: 14, weight: .semibold, design: .rounded))
           .foregroundStyle(attributes.tint)
           .multilineTextAlignment(.trailing)
           .frame(width: 58)
       } minimal: {
-        Text(attributes.emoji)
+        if state.pausedAt != nil {
+          Image(systemName: "pause.fill").foregroundStyle(attributes.tint)
+        } else {
+          Text(attributes.emoji)
+        }
       }
       .keylineTint(attributes.tint)
     }
@@ -56,38 +79,64 @@ struct TimerLiveActivity: Widget {
 
 struct LockScreenView: View {
   let attributes: TimerAttributes
-  let endedAt: Date?
+  let state: TimerAttributes.ContentState
 
   var body: some View {
     VStack(spacing: 10) {
-      HStack(spacing: 12) {
-        Text(attributes.emoji).font(.system(size: 38))
+      HStack(spacing: 10) {
         VStack(alignment: .leading, spacing: 0) {
-          Text(attributes.name).font(.subheadline.weight(.semibold)).foregroundStyle(.white.opacity(0.7))
-          Elapsed(attributes: attributes, endedAt: endedAt)
+          Text("\(attributes.emoji) \(attributes.name)" + (state.caption.map { " · \($0)" } ?? ""))
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(.white.opacity(0.7))
+            .lineLimit(1)
+          Elapsed(attributes: attributes, state: state)
             .font(.system(size: 40, weight: .bold, design: .rounded))
             .foregroundStyle(attributes.tint)
         }
         Spacer(minLength: 0)
-        StopButton(attributes: attributes, endedAt: endedAt)
+        Controls(attributes: attributes, state: state, size: 46)
       }
-      Milestone(attributes: attributes, endedAt: endedAt)
+      VStack(spacing: 4) {
+        MilestoneBar(attributes: attributes, state: state)
+        HStack {
+          Text(lifetime)
+          Spacer()
+          Text("Next: \(Int(attributes.milestoneTo / 3600))h")
+        }
+        .font(.caption2)
+        .foregroundStyle(.white.opacity(0.6))
+      }
     }
     .padding(16)
+  }
+
+  private var lifetime: String {
+    if let frozen = attributes.frozenSeconds(state) {
+      return "\(hours(attributes.previousSeconds + frozen)) in total"
+    }
+    return "\(hours(attributes.previousSeconds)) before this session"
+  }
+
+  private func hours(_ seconds: Double) -> String {
+    let minutes = Int(seconds / 60)
+    return minutes < 60 ? "\(minutes)m" : "\(minutes / 60)h \(minutes % 60)m"
   }
 }
 
 /// iOS draws the ticking text itself; the app does not run for this.
 struct Elapsed: View {
   let attributes: TimerAttributes
-  let endedAt: Date?
+  let state: TimerAttributes.ContentState
 
   var body: some View {
+    let start = attributes.effectiveStart(state)
     Group {
-      if let endedAt {
-        Text(Duration.seconds(max(0, endedAt.timeIntervalSince(attributes.startedAt))), format: .time(pattern: .hourMinuteSecond))
+      if let frozen = attributes.frozenSeconds(state) {
+        // The same style as the ticking text, which leaves out the hours until there is one.
+        Text(Duration.seconds(frozen), format: .time(pattern: frozen < 3600 ? .minuteSecond : .hourMinuteSecond))
+          .opacity(state.pausedAt == nil ? 1 : 0.55)
       } else {
-        Text(timerInterval: attributes.startedAt...attributes.startedAt.addingTimeInterval(99 * 3600), countsDown: false)
+        Text(timerInterval: start...start.addingTimeInterval(99 * 3600), countsDown: false)
       }
     }
     .monospacedDigit()
@@ -96,66 +145,67 @@ struct Elapsed: View {
   }
 }
 
-struct StopButton: View {
+struct Controls: View {
   let attributes: TimerAttributes
-  let endedAt: Date?
+  let state: TimerAttributes.ContentState
+  let size: CGFloat
 
   var body: some View {
-    if endedAt == nil {
+    if state.endedAt == nil {
+      let paused = state.pausedAt != nil
+      Button(intent: PauseTimerIntent(sessionId: attributes.sessionId, pause: !paused)) {
+        icon(paused ? "play.fill" : "pause.fill", foreground: .black, background: attributes.tint)
+      }
+      .buttonStyle(.plain)
+      .accessibilityLabel(paused ? "Continue" : "Pause")
       Button(intent: StopTimerIntent(sessionId: attributes.sessionId)) {
-        Image(systemName: "stop.fill")
-          .font(.system(size: 18, weight: .bold))
-          .foregroundStyle(.black)
-          .frame(width: 46, height: 46)
-          .background(attributes.tint, in: Circle())
+        icon("stop.fill", foreground: .white, background: .white.opacity(0.2))
       }
       .buttonStyle(.plain)
       .accessibilityLabel("Stop")
     } else {
       Image(systemName: "checkmark.circle.fill")
-        .font(.system(size: 36))
+        .font(.system(size: size * 0.8))
         .foregroundStyle(attributes.tint)
         .accessibilityLabel("Stopped")
     }
   }
+
+  private func icon(_ name: String, foreground: Color, background: Color) -> some View {
+    Image(systemName: name)
+      .font(.system(size: size * 0.4, weight: .bold))
+      .foregroundStyle(foreground)
+      .frame(width: size, height: size)
+      .background(background, in: Circle())
+  }
 }
 
-/// Lifetime hours and a bar towards the next milestone. The bar fills by itself while the timer runs.
-struct Milestone: View {
+/// Progress towards the next milestone. It fills by itself while the timer runs.
+struct MilestoneBar: View {
   let attributes: TimerAttributes
-  let endedAt: Date?
-
-  private var total: Double {
-    attributes.previousSeconds + max(0, (endedAt ?? attributes.startedAt).timeIntervalSince(attributes.startedAt))
-  }
+  let state: TimerAttributes.ContentState
 
   var body: some View {
-    VStack(spacing: 4) {
-      bar.tint(attributes.tint)
-      HStack {
-        Text(endedAt == nil ? "\(hours(total)) before this session" : "\(hours(total)) in total")
-        Spacer()
-        Text("Next: \(Int(attributes.milestoneTo / 3600))h")
-      }
-      .font(.caption2)
-      .foregroundStyle(.white.opacity(0.6))
-    }
+    bar.tint(attributes.tint)
   }
 
   @ViewBuilder private var bar: some View {
-    if endedAt == nil {
-      let from = attributes.startedAt.addingTimeInterval(attributes.milestoneFrom - attributes.previousSeconds)
-      let to = attributes.startedAt.addingTimeInterval(attributes.milestoneTo - attributes.previousSeconds)
-      ProgressView(timerInterval: from...max(from, to), countsDown: false, label: { EmptyView() }, currentValueLabel: { EmptyView() })
-    } else {
+    if let frozen = attributes.frozenSeconds(state) {
       let span = max(1, attributes.milestoneTo - attributes.milestoneFrom)
-      ProgressView(value: min(1, max(0, (total - attributes.milestoneFrom) / span)))
+      ProgressView(value: min(1, max(0, (attributes.previousSeconds + frozen - attributes.milestoneFrom) / span)))
+    } else {
+      let zero = attributes.effectiveStart(state).addingTimeInterval(-attributes.previousSeconds)
+      let from = zero.addingTimeInterval(attributes.milestoneFrom)
+      let to = zero.addingTimeInterval(max(attributes.milestoneFrom, attributes.milestoneTo))
+      ProgressView(timerInterval: from...to, countsDown: false, label: { EmptyView() }, currentValueLabel: { EmptyView() })
     }
   }
+}
 
-  private func hours(_ seconds: Double) -> String {
-    let minutes = Int(seconds / 60)
-    return minutes < 60 ? "\(minutes)m" : "\(minutes / 60)h \(minutes % 60)m"
+extension TimerAttributes.ContentState {
+  var caption: String? {
+    if endedAt != nil { return "Saved" }
+    return pausedAt == nil ? nil : "Paused"
   }
 }
 

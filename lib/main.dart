@@ -44,7 +44,8 @@ class _HomeScreenState extends State<HomeScreen> {
     _lifecycle = AppLifecycleListener(onResume: widget.tracker.sync);
     // Only redraws the clock; the time itself comes from the stored start.
     _tick = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (widget.tracker.running != null) setState(() {});
+      final session = widget.tracker.running;
+      if (session != null && session.pausedAt == null) setState(() {});
     });
     unawaited(widget.tracker.sync());
   }
@@ -99,6 +100,7 @@ class _RunningCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tint = _tint(hobby);
+    final paused = session.pausedAt != null;
     return Container(
       padding: const EdgeInsets.all(24),
       decoration: BoxDecoration(
@@ -108,39 +110,88 @@ class _RunningCard extends StatelessWidget {
           end: Alignment.bottomRight,
           colors: [tint.withValues(alpha: 0.45), tint.withValues(alpha: 0.12)],
         ),
-        boxShadow: [BoxShadow(color: tint.withValues(alpha: 0.35), blurRadius: 48, spreadRadius: -8)],
+        boxShadow: [if (!paused) BoxShadow(color: tint.withValues(alpha: 0.35), blurRadius: 48, spreadRadius: -8)],
       ),
       child: Column(
         children: [
-          Text('${hobby.emoji}  ${hobby.name}', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600)),
+          Text(
+            '${hobby.emoji}  ${hobby.name}${paused ? ' · Paused' : ''}',
+            style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600),
+          ),
           const SizedBox(height: 12),
           FittedBox(
             child: Text(
               clock(tracker.elapsed(session)),
-              style: const TextStyle(
+              style: TextStyle(
                 fontSize: 76,
                 fontWeight: FontWeight.w800,
-                fontFeatures: [FontFeature.tabularFigures()],
+                color: paused ? Colors.white54 : Colors.white,
+                fontFeatures: const [FontFeature.tabularFigures()],
               ),
             ),
           ),
           const SizedBox(height: 16),
           _Lifetime(tracker.total(hobby), tint),
           const SizedBox(height: 24),
-          SizedBox(
-            width: double.infinity,
-            height: 60,
-            child: FilledButton.icon(
-              style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: Colors.black),
-              onPressed: tracker.stop,
-              icon: const Icon(Icons.stop_rounded),
-              label: const Text('Stop', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
-            ),
+          Row(
+            children: [
+              Expanded(
+                child: _BigButton(
+                  label: paused ? 'Continue' : 'Pause',
+                  icon: paused ? Icons.play_arrow_rounded : Icons.pause_rounded,
+                  background: tint,
+                  foreground: Colors.black,
+                  onPressed: paused ? tracker.resume : tracker.pause,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: _BigButton(
+                  label: 'Stop',
+                  icon: Icons.stop_rounded,
+                  background: Colors.white,
+                  foreground: Colors.black,
+                  onPressed: tracker.stop,
+                ),
+              ),
+            ],
           ),
         ],
       ),
     );
   }
+}
+
+class _BigButton extends StatelessWidget {
+  const _BigButton({
+    required this.label,
+    required this.icon,
+    required this.background,
+    required this.foreground,
+    required this.onPressed,
+  });
+  final String label;
+  final IconData icon;
+  final Color background;
+  final Color foreground;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    height: 60,
+    child: FilledButton.icon(
+      style: FilledButton.styleFrom(
+        backgroundColor: background,
+        foregroundColor: foreground,
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+      ),
+      onPressed: onPressed,
+      icon: Icon(icon),
+      label: FittedBox(
+        child: Text(label, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+      ),
+    ),
+  );
 }
 
 class _HobbyCard extends StatelessWidget {
@@ -161,7 +212,10 @@ class _HobbyCard extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('${hobby.emoji}  ${hobby.name}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600)),
+                Text(
+                  '${hobby.emoji}  ${hobby.name}',
+                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+                ),
                 const SizedBox(height: 8),
                 _Lifetime(tracker.total(hobby), tint),
               ],
@@ -201,7 +255,10 @@ class _Lifetime extends StatelessWidget {
                 text: '${total.inHours}h ${total.inMinutes % 60}m',
                 style: TextStyle(fontSize: 32, fontWeight: FontWeight.w800, color: tint),
               ),
-              TextSpan(text: '  next: ${to}h', style: const TextStyle(color: Colors.white54)),
+              TextSpan(
+                text: '  next: ${to}h',
+                style: const TextStyle(color: Colors.white54),
+              ),
             ],
           ),
         ),

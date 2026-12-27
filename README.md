@@ -5,8 +5,9 @@ Built with Flutter on Windows; GitHub Actions makes the unsigned `.ipa`, which S
 
 - A running timer is a session row without an end time (`lib/store.dart`). Nothing runs in the background.
 - `ios/LiveActivity` draws the lock screen and Dynamic Island. `ios/Shared` is compiled into the app and the extension.
-- The Stop button runs `StopTimerIntent` in the app's process. The stop waits in UserDefaults until the app opens and
-  `lib/tracker.dart` writes it to the database, so no App Group is needed.
+- The Pause/Continue and Stop buttons run intents in the app's process. Taps wait in UserDefaults until
+  `lib/tracker.dart` writes them to the database, so no App Group is needed.
+- Pauses are rows in `pauses` and never count towards a total.
 - iOS ends a Live Activity after 8 hours. The session goes on, and opening the app shows the timer again.
 
 Checks: `flutter analyze` and `flutter test`. Swift compiles only in CI.

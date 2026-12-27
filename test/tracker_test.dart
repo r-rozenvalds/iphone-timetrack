@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sqlite3/sqlite3.dart';
 import 'package:timetrack/live_activity.dart';
 import 'package:timetrack/main.dart';
 import 'package:timetrack/store.dart';
@@ -15,17 +16,30 @@ void main() {
   late Store store;
   late DateTime now;
   late List<String> calls;
-  late Map<String, Object?>? pending;
+  late List<Map<String, Object?>> pending;
+  late Map<Object?, Object?> shown;
+
+  void tap(String kind, int sessionId, DateTime at) => pending.add({
+    'id': '${pending.length}-$kind',
+    'kind': kind,
+    'sessionId': sessionId,
+    'atMs': at.millisecondsSinceEpoch,
+    'source': 'app',
+  });
 
   setUp(() {
     store = Store.inMemory();
     now = t0;
     calls = [];
-    pending = null;
+    pending = [];
     messenger.setMockMethodCallHandler(channel, (call) async {
       calls.add(call.method);
-      if (call.method == 'pendingStop') return pending;
-      if (call.method == 'clearStop') pending = null;
+      if (call.method == 'pendingActions') return pending.toList();
+      if (call.method == 'clearActions') {
+        final ids = call.arguments as List;
+        pending.removeWhere((a) => ids.contains(a['id']));
+      }
+      if (call.method == 'show') shown = call.arguments as Map;
       return call.method == 'show' ? 'showing' : null;
     });
   });
@@ -65,12 +79,12 @@ void main() {
     final t = tracker();
     await t.start(japanese);
     final tapped = t0.add(const Duration(minutes: 45));
-    pending = {'sessionId': t.running!.id, 'endMs': tapped.millisecondsSinceEpoch, 'source': 'app'};
+    tap('stop', t.running!.id, tapped);
     now = t0.add(const Duration(hours: 9));
     await t.sync();
     expect(t.running, isNull);
     expect(store.finished(japanese.id), const Duration(minutes: 45));
-    expect(pending, isNull);
+    expect(pending, isEmpty);
   });
 
   test('a late lock-screen stop does not touch a newer session or an ended one', () async {
@@ -81,7 +95,7 @@ void main() {
     now = t0.add(const Duration(minutes: 10));
     await t.stop();
     await t.start(japanese);
-    pending = {'sessionId': first, 'endMs': now.millisecondsSinceEpoch + 60000, 'source': 'activity'};
+    tap('stop', first, now.add(const Duration(minutes: 1)));
     await t.sync();
     expect(t.running, isNotNull);
     expect(store.finished(japanese.id), const Duration(minutes: 10));
@@ -95,6 +109,74 @@ void main() {
     expect(t.elapsed(t.running!), Duration.zero);
     await t.stop();
     expect(store.finished(japanese.id), Duration.zero);
+  });
+
+  test('paused time does not count, in the app or in the total', () async {
+    final japanese = store.hobbies().first;
+    final t = tracker();
+    await t.start(japanese);
+    now = t0.add(const Duration(minutes: 10));
+    await t.pause();
+    now = t0.add(const Duration(minutes: 40));
+    expect(t.elapsed(t.running!), const Duration(minutes: 10));
+    expect(shown['pausedAtMs'], t0.add(const Duration(minutes: 10)).millisecondsSinceEpoch);
+    await t.resume();
+    expect(shown['pausedAtMs'], isNull);
+    expect(shown['pausedMs'], const Duration(minutes: 30).inMilliseconds);
+    now = t0.add(const Duration(minutes: 45));
+    expect(t.total(japanese), const Duration(minutes: 15));
+    await t.stop();
+    expect(store.finished(japanese.id), const Duration(minutes: 15));
+  });
+
+  test('stopping or switching while paused ends the session at the pause', () async {
+    final [japanese, bass] = store.hobbies();
+    final t = tracker();
+    await t.start(japanese);
+    now = t0.add(const Duration(minutes: 10));
+    await t.pause();
+    now = t0.add(const Duration(hours: 5));
+    await t.start(bass);
+    expect(store.finished(japanese.id), const Duration(minutes: 10));
+    expect(t.running!.pausedAt, isNull);
+  });
+
+  test('lock-screen pause, continue and stop are replayed in order, and only once', () async {
+    final japanese = store.hobbies().first;
+    final t = tracker();
+    await t.start(japanese);
+    final id = t.running!.id;
+    DateTime at(int minutes) => t0.add(Duration(minutes: minutes));
+    final actions = [
+      TimerAction(ActionKind.pause, id, at(10)),
+      TimerAction(ActionKind.resume, id, at(30)),
+      TimerAction(ActionKind.pause, id, at(35)),
+    ];
+    expect(store.apply(actions.take(2).toList()), isTrue);
+    expect(store.apply(actions.take(2).toList()), isFalse);
+    store.apply(actions.sublist(2));
+    now = at(50);
+    expect(t.elapsed(t.running!), const Duration(minutes: 15));
+    tap('resume', id, at(60));
+    tap('stop', id, at(65));
+    now = at(300);
+    await t.sync();
+    expect(t.running, isNull);
+    expect(store.finished(japanese.id), const Duration(minutes: 20));
+    expect(pending, isEmpty);
+  });
+
+  test('a database from build 1 keeps its sessions and gains pauses', () {
+    final db = sqlite3.openInMemory();
+    Store.on(db);
+    db.execute('DROP TABLE pauses');
+    db.userVersion = 1;
+    db.execute('INSERT INTO sessions (hobby_id, start_ms, end_ms) VALUES (1, 0, 60000), (1, 100000, NULL)');
+    final upgraded = Store.on(db);
+    expect(upgraded.finished(1), const Duration(minutes: 1));
+    upgraded.pause(DateTime.fromMillisecondsSinceEpoch(160000));
+    expect(upgraded.running()!.worked(DateTime.now()), const Duration(minutes: 1));
+    upgraded.close();
   });
 
   test('milestones and clock', () {
@@ -117,6 +199,16 @@ void main() {
     now = t0.add(const Duration(minutes: 1, seconds: 5));
     await tester.pump(const Duration(seconds: 1));
     expect(find.text('0:01:05'), findsOneWidget);
+    await tester.tap(find.text('Pause'));
+    await tester.pump();
+    await tester.pump();
+    now = t0.add(const Duration(minutes: 9));
+    await tester.pump(const Duration(seconds: 1));
+    expect(find.text('0:01:05'), findsOneWidget);
+    await tester.tap(find.text('Continue'));
+    await tester.pump();
+    await tester.pump();
+    expect(find.text('Pause'), findsOneWidget);
     await tester.tap(find.text('Stop'));
     await tester.pump();
     await tester.pump();
