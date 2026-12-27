@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:sqlite3/sqlite3.dart';
 
+import 'stats.dart';
+
 class Hobby {
   const Hobby(this.id, this.name, this.emoji, this.color, {this.archived = false});
   final int id;
@@ -156,6 +158,36 @@ class Store {
         paused: Duration(milliseconds: r['paused'] as int),
       ),
   ];
+
+  /// Every stretch of work without its pauses, oldest first. A running session counts until [now].
+  List<Work> work(DateTime now, {int? hobbyId, DateTime? from}) {
+    final args = [hobbyId, from?.millisecondsSinceEpoch];
+    const which = '(?1 IS NULL OR s.hobby_id = ?1) AND (?2 IS NULL OR s.end_ms IS NULL OR s.end_ms > ?2)';
+    final pauses = <int, List<(DateTime, DateTime)>>{};
+    for (final r in _db.select(
+      'SELECT p.* FROM pauses p JOIN sessions s ON s.id = p.session_id WHERE $which ORDER BY p.start_ms',
+      args,
+    )) {
+      final end = r['end_ms'] as int?;
+      (pauses[r['session_id'] as int] ??= []).add((_time(r['start_ms'] as int), end == null ? now : _time(end)));
+    }
+    final result = <Work>[];
+    for (final r in _db.select('SELECT s.* FROM sessions s WHERE $which ORDER BY s.start_ms', args)) {
+      final hobby = r['hobby_id'] as int;
+      final endMs = r['end_ms'] as int?;
+      var start = _time(r['start_ms'] as int);
+      void add(DateTime end) {
+        if (end.isAfter(start)) result.add(Work(hobby, start, end));
+      }
+
+      for (final (from, to) in pauses[r['id']] ?? const <(DateTime, DateTime)>[]) {
+        add(from);
+        start = to;
+      }
+      add(endMs == null ? now : _time(endMs));
+    }
+    return result;
+  }
 
   /// The session's pauses in order. One that is still open lasts until [now].
   List<(DateTime, DateTime)> pauses(int sessionId, DateTime now) => [

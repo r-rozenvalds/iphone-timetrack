@@ -7,6 +7,7 @@ import 'package:timetrack/main.dart';
 import 'package:timetrack/store.dart';
 import 'package:timetrack/time_text.dart';
 import 'package:timetrack/tracker.dart';
+import 'package:timetrack/ui/charts.dart';
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -315,7 +316,8 @@ void main() {
     await tester.tap(find.text('Save'));
     await settle(tester);
     expect(store.finished(3), const Duration(minutes: 45));
-    expect(find.text('Today'), findsOneWidget);
+    expect(find.text('Current streak'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Today'), 300, scrollable: find.byType(Scrollable).first);
     await tester.tap(find.byTooltip('Edit hobby'));
     await settle(tester);
     await tester.tap(find.text('Archive'));
@@ -344,5 +346,29 @@ void main() {
     expect(store.running(), isNull);
     expect(store.finished(1), const Duration(minutes: 90));
     expect(calls.last, 'hide');
+  });
+
+  testWidgets('the overview shows the week, and a tapped bar its hobbies', (tester) async {
+    // t0 is a Sunday evening.
+    store.addSession(1, t0.subtract(const Duration(hours: 3)), t0.subtract(const Duration(hours: 2)));
+    store.addSession(2, t0.subtract(const Duration(hours: 2)), t0.subtract(const Duration(minutes: 90)));
+    store.addSession(1, t0.subtract(const Duration(days: 7, hours: 5)), t0.subtract(const Duration(days: 7, hours: 4)));
+    await open(tester, tracker());
+    await tester.tap(find.text('This week'));
+    await settle(tester);
+    expect(find.text('1h 30m'), findsOneWidget);
+    expect(find.text('30m more than by this point last week'), findsOneWidget);
+    final chart = tester.getRect(find.byType(BarChart));
+    await tester.tapAt(Offset(chart.right - 60, chart.bottom - 60));
+    await settle(tester);
+    expect(find.text('Sun, Dec 27 · 1h 30m'), findsOneWidget);
+    expect(find.text('Bass 30m'), findsOneWidget);
+    await tester.tap(find.byTooltip('Earlier'));
+    await settle(tester);
+    expect(find.text('Last week'), findsOneWidget);
+    expect(find.text('Tap a bar for details'), findsOneWidget);
+    await tester.tap(find.text('All'));
+    await settle(tester);
+    expect(find.text('2h 30m'), findsOneWidget);
   });
 }

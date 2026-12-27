@@ -5,6 +5,7 @@ import '../time_text.dart';
 import '../tracker.dart';
 import 'common.dart';
 import 'hobby_editor.dart';
+import 'overview_screen.dart';
 import 'session_editor.dart';
 
 /// Past sessions by day, for one hobby or for all.
@@ -27,11 +28,11 @@ class HistoryScreen extends StatelessWidget {
       final hobbies = {for (final h in store.hobbies().followedBy(store.archivedHobbies())) h.id: h};
 
       // Flat list of day headers and sessions, so long histories stay fast.
-      final rows = <Object>[];
+      final rows = <Object>[?hobby];
       for (final session in sessions) {
         final day = DateUtils.dateOnly(session.start);
-        final last = rows.isEmpty ? null : rows.last as Session;
-        if (last == null || DateUtils.dateOnly(last.start) != day) rows.add(day);
+        final last = rows.lastOrNull;
+        if (last is! Session || DateUtils.dateOnly(last.start) != day) rows.add(day);
         rows.add(session);
       }
       final totals = <DateTime, Duration>{};
@@ -60,7 +61,7 @@ class HistoryScreen extends StatelessWidget {
           icon: const Icon(Icons.add_rounded),
           label: const Text('Add session'),
         ),
-        body: sessions.isEmpty
+        body: sessions.isEmpty && hobby == null
             ? const Center(
                 child: Text('No finished sessions yet', style: TextStyle(color: Colors.white54)),
               )
@@ -68,6 +69,7 @@ class HistoryScreen extends StatelessWidget {
                 padding: const EdgeInsets.fromLTRB(20, 0, 20, 120),
                 itemCount: rows.length,
                 itemBuilder: (context, i) => switch (rows[i]) {
+                  final Hobby hobby => HobbyStats(tracker, hobby),
                   final DateTime day => Padding(
                     padding: const EdgeInsets.only(top: 24, bottom: 4),
                     child: Row(

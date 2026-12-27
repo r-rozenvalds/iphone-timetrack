@@ -24,10 +24,9 @@ const _emojis = [
   '🌱',
   '🧵',
 ];
-const _colors = [
-  0xFF5C7A, 0xFF8A4C, 0xFFC247, 0xA5DB4F, 0x3DDC97, //
-  0x36D6E7, 0x4DA3FF, 0x8B7BFF, 0xD07BFF, 0xFF7BC8,
-];
+
+/// Checked for telling neighbours apart in the charts, also with colour blindness; keep the order.
+const _colors = [0xFF5C7A, 0x8B7BFF, 0x14A58F, 0xE0762B, 0x2E93F0, 0xB98A00, 0xD455B8, 0x5FA32B];
 
 /// Adds a hobby, or edits [hobby].
 class HobbyEditor extends StatefulWidget {
@@ -143,7 +142,11 @@ class _HobbyEditorState extends State<HobbyEditor> {
             spacing: 14,
             runSpacing: 14,
             children: [
-              for (final (i, color) in _colors.indexed)
+              for (final (i, color) in [
+                ..._colors,
+                // A colour from an earlier version of the app.
+                if (widget.hobby != null && !_colors.contains(widget.hobby!.color)) widget.hobby!.color,
+              ].indexed)
                 Semantics(
                   button: true,
                   selected: color == _color,

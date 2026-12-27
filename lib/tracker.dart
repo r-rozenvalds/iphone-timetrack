@@ -13,7 +13,7 @@ class Tracker extends ChangeNotifier {
   final LiveActivity live;
   final DateTime Function() now;
 
-  /// What the Live Activity last reported; shown on the home screen while this is being tested.
+  /// Why the lock-screen timer is missing; empty when all is well.
   String status = '';
 
   Session? get running => store.running();
@@ -43,7 +43,7 @@ class Tracker extends ChangeNotifier {
     final (actions, ids) = await live.pendingActions();
     if (actions.isNotEmpty) {
       // Write first, then clear: if the app dies in between, they are applied again harmlessly.
-      if (store.apply(actions)) status = 'Updated from the lock screen';
+      store.apply(actions);
       await live.clearActions(ids);
     }
     change();
@@ -58,7 +58,8 @@ class Tracker extends ChangeNotifier {
       return;
     }
     final hobby = store.hobby(session.hobbyId);
-    status = 'Lock-screen timer: ${await live.show(hobby, session, store.finished(hobby.id))}';
+    final answer = await live.show(hobby, session, store.finished(hobby.id));
+    status = answer.startsWith('failed') ? 'Lock-screen timer $answer' : '';
     notifyListeners();
   }
 }

@@ -9,6 +9,7 @@ import 'tracker.dart';
 import 'ui/common.dart';
 import 'ui/history_screen.dart';
 import 'ui/hobby_editor.dart';
+import 'ui/overview_screen.dart';
 import 'ui/session_editor.dart';
 import 'ui/settings_screen.dart';
 
@@ -120,7 +121,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   padding: EdgeInsets.symmetric(vertical: 24),
                   child: Text('What are you\npractising?', style: TextStyle(fontSize: 34, fontWeight: FontWeight.w800)),
                 ),
-              const SizedBox(height: 12),
+              WeekCard(tracker, onOpen: () => _open(OverviewScreen(tracker))),
               for (final hobby in hobbies)
                 if (hobby.id != session?.hobbyId)
                   _HobbyCard(tracker, hobby, onOpen: () => _open(HistoryScreen(tracker, hobbyId: hobby.id))),
@@ -137,8 +138,8 @@ class _HomeScreenState extends State<HomeScreen> {
                   subtitle: const Text('Your history is only on this phone'),
                   onTap: () => _open(SettingsScreen(tracker)),
                 ),
-              const SizedBox(height: 12),
-              Text(tracker.status, style: const TextStyle(fontSize: 12, color: Colors.white38)),
+              if (tracker.status.isNotEmpty)
+                Text(tracker.status, style: const TextStyle(fontSize: 12, color: Colors.orangeAccent)),
             ],
           ),
         ),
