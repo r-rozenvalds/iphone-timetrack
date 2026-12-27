@@ -12,6 +12,7 @@ import 'ui/hobby_editor.dart';
 import 'ui/overview_screen.dart';
 import 'ui/session_editor.dart';
 import 'ui/settings_screen.dart';
+import 'ui/summary_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -48,8 +49,15 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _lifecycle = AppLifecycleListener(onResume: widget.tracker.sync);
-    widget.tracker.addListener(_scheduleTick);
+    widget.tracker.addListener(_onChange);
     unawaited(widget.tracker.sync());
+  }
+
+  void _onChange() {
+    _scheduleTick();
+    final result = widget.tracker.takeResult();
+    if (result == null) return;
+    Navigator.push(context, MaterialPageRoute<void>(fullscreenDialog: true, builder: (_) => SummaryScreen(result)));
   }
 
   /// Redraws the clock exactly when its next second begins, so it matches the lock screen. The time itself comes
@@ -78,7 +86,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void dispose() {
     _lifecycle.dispose();
     _tick?.cancel();
-    widget.tracker.removeListener(_scheduleTick);
+    widget.tracker.removeListener(_onChange);
     super.dispose();
   }
 
@@ -89,6 +97,7 @@ class _HomeScreenState extends State<HomeScreen> {
       final tracker = widget.tracker;
       final session = tracker.running;
       final hobbies = tracker.store.hobbies();
+      final week = tracker.weekTotals();
       return Scaffold(
         body: SafeArea(
           child: ListView(
@@ -109,22 +118,52 @@ class _HomeScreenState extends State<HomeScreen> {
                   ),
                 ],
               ),
-              if (session != null)
-                _RunningCard(
-                  tracker,
-                  tracker.store.hobby(session.hobbyId),
-                  session,
-                  onForgotten: () => _open(SessionEditor(tracker, session: tracker.running)),
-                )
-              else
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 24),
-                  child: Text('What are you\npractising?', style: TextStyle(fontSize: 34, fontWeight: FontWeight.w800)),
+              AnimatedSize(
+                duration: motion(context, 350),
+                curve: Curves.easeInOutCubic,
+                alignment: Alignment.topCenter,
+                clipBehavior: Clip.none,
+                child: AnimatedSwitcher(
+                  duration: motion(context, 350),
+                  // The old one is gone before the new one appears, once there is room for it.
+                  switchInCurve: const Interval(0.5, 1),
+                  switchOutCurve: const Interval(0.5, 1),
+                  layoutBuilder: (current, previous) => Stack(
+                    alignment: Alignment.topLeft,
+                    clipBehavior: Clip.none,
+                    children: [
+                      // The outgoing one fades without holding its old height.
+                      for (final child in previous) Positioned(top: 0, left: 0, right: 0, child: child),
+                      ?current,
+                    ],
+                  ),
+                  child: session != null
+                      ? _RunningCard(
+                          tracker,
+                          tracker.store.hobby(session.hobbyId),
+                          session,
+                          week[session.hobbyId] ?? Duration.zero,
+                          key: ValueKey(session.id),
+                          onForgotten: () => _open(SessionEditor(tracker, session: tracker.running)),
+                        )
+                      : const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 24),
+                          child: Text(
+                            'What are you\npractising?',
+                            style: TextStyle(fontSize: 34, fontWeight: FontWeight.w800),
+                          ),
+                        ),
                 ),
+              ),
               WeekCard(tracker, onOpen: () => _open(OverviewScreen(tracker))),
               for (final hobby in hobbies)
                 if (hobby.id != session?.hobbyId)
-                  _HobbyCard(tracker, hobby, onOpen: () => _open(HistoryScreen(tracker, hobbyId: hobby.id))),
+                  _HobbyCard(
+                    tracker,
+                    hobby,
+                    week[hobby.id] ?? Duration.zero,
+                    onOpen: () => _open(HistoryScreen(tracker, hobbyId: hobby.id)),
+                  ),
               const SizedBox(height: 14),
               TextButton.icon(
                 onPressed: () => _open(HobbyEditor(tracker)),
@@ -149,7 +188,8 @@ class _HomeScreenState extends State<HomeScreen> {
 }
 
 class _RunningCard extends StatelessWidget {
-  const _RunningCard(this.tracker, this.hobby, this.session, {required this.onForgotten});
+  const _RunningCard(this.tracker, this.hobby, this.session, this.week, {required this.onForgotten, super.key});
+  final Duration week;
   final VoidCallback onForgotten;
   final Tracker tracker;
   final Hobby hobby;
@@ -190,6 +230,7 @@ class _RunningCard extends StatelessWidget {
           ),
           const SizedBox(height: 16),
           Lifetime(tracker.total(hobby), tint),
+          GoalLine(hobby, week),
           if (tracker.elapsed(session) >= const Duration(hours: 4)) ...[
             const SizedBox(height: 16),
             TextButton.icon(
@@ -262,7 +303,8 @@ class _BigButton extends StatelessWidget {
 }
 
 class _HobbyCard extends StatelessWidget {
-  const _HobbyCard(this.tracker, this.hobby, {required this.onOpen});
+  const _HobbyCard(this.tracker, this.hobby, this.week, {required this.onOpen});
+  final Duration week;
   final VoidCallback onOpen;
   final Tracker tracker;
   final Hobby hobby;
@@ -292,6 +334,7 @@ class _HobbyCard extends StatelessWidget {
                     ),
                     const SizedBox(height: 8),
                     Lifetime(tracker.total(hobby), tint),
+                    GoalLine(hobby, week),
                   ],
                 ),
               ),

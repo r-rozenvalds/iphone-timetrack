@@ -23,14 +23,31 @@ class BarChart extends StatefulWidget {
   State<BarChart> createState() => _BarChartState();
 }
 
-class _BarChartState extends State<BarChart> {
+class _BarChartState extends State<BarChart> with SingleTickerProviderStateMixin {
   int? _selected;
+  late final _grow = AnimationController(vsync: this);
+  late final _height = CurvedAnimation(parent: _grow, curve: Curves.easeOutCubic);
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _grow.duration = motion(context, 500);
+    if (!_grow.isCompleted) _grow.forward();
+  }
+
+  @override
+  void dispose() {
+    _height.dispose();
+    _grow.dispose();
+    super.dispose();
+  }
 
   @override
   void didUpdateWidget(BarChart old) {
     super.didUpdateWidget(old);
     if (old.buckets.length != widget.buckets.length || old.buckets.first.start != widget.buckets.first.start) {
       _selected = null;
+      _grow.forward(from: 0);
     }
   }
 
@@ -97,7 +114,13 @@ class _BarChartState extends State<BarChart> {
               onHorizontalDragUpdate: (d) => _select(d.localPosition.dx, box.maxWidth),
               child: CustomPaint(
                 size: Size(box.maxWidth, widget.height),
-                painter: _BarPainter(widget.buckets, widget.series, _selected, DefaultTextStyle.of(context).style),
+                painter: _BarPainter(
+                  widget.buckets,
+                  widget.series,
+                  _selected,
+                  DefaultTextStyle.of(context).style,
+                  _height,
+                ),
               ),
             ),
           ),
@@ -126,7 +149,10 @@ int axisStep(Duration max) {
 }
 
 class _BarPainter extends CustomPainter {
-  _BarPainter(this.buckets, this.series, this.selected, this.font);
+  _BarPainter(this.buckets, this.series, this.selected, this.font, this.grown) : super(repaint: grown);
+
+  /// From 0 to 1 while the bars rise.
+  final Animation<double> grown;
   final List<Bucket> buckets;
   final List<(int, String, Color)> series;
   final int? selected;
@@ -182,7 +208,7 @@ class _BarPainter extends CustomPainter {
       }
       final parts = [
         for (final (id, _, color) in series)
-          if (bucket.byHobby[id] case final d?) (d.inSeconds / 60, color),
+          if (bucket.byHobby[id] case final d?) (d.inSeconds / 60 * grown.value, color),
       ];
       var below = 0.0;
       for (final (n, (minutes, color)) in parts.indexed) {

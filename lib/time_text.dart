@@ -18,10 +18,12 @@ String clock(Duration d) {
   return '${d.inHours}:${two(d.inMinutes % 60)}:${two(d.inSeconds % 60)}';
 }
 
-/// 1h 5m, or 45m, or 20s
+/// 1h 5m, or 2h, or 45m, or 20s
 String short(Duration d) {
   if (d.inMinutes == 0) return '${d.inSeconds}s';
-  return d.inHours == 0 ? '${d.inMinutes}m' : '${d.inHours}h ${d.inMinutes % 60}m';
+  final minutes = d.inMinutes % 60;
+  if (d.inHours == 0) return '${minutes}m';
+  return minutes == 0 ? '${d.inHours}h' : '${d.inHours}h ${minutes}m';
 }
 
 /// Time between [start] and [end] without the parts covered by [pauses].
@@ -43,4 +45,22 @@ DateTime endAfter(DateTime start, Duration worked, List<(DateTime, DateTime)> pa
     if (a.isBefore(end) && to.isAfter(a)) end = end.add(to.difference(a));
   }
   return end;
+}
+
+/// The highest milestone passed on the way from [before] to [after], in hours; null if none was.
+int? milestonePassed(Duration before, Duration after) {
+  final reached = milestonesAround(after).$1;
+  return reached > milestonesAround(before).$1 ? reached : null;
+}
+
+/// Puts a lifetime total into perspective. Null while it is still short.
+String? comparison(Duration total, String hobby) {
+  if (total.inHours >= 24) {
+    final days = total.inHours ~/ 24;
+    final exact = total == Duration(days: days);
+    return "That's ${exact ? '' : 'over '}$days full ${days == 1 ? 'day' : 'days'} of $hobby";
+  }
+  // A film is about two hours.
+  final films = total.inHours ~/ 2;
+  return films == 0 ? null : "That's as long as ${films == 1 ? 'a film' : '$films films'}";
 }

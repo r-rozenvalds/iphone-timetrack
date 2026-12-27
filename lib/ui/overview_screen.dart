@@ -325,6 +325,12 @@ class HobbyStats extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Lifetime(tracker.total(hobby), tintOf(hobby)),
+        if (comparison(tracker.total(hobby), hobby.name) case final text?)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(text, style: const TextStyle(color: Colors.white70)),
+          ),
+        GoalLine(hobby, tracker.weekTotals()[hobby.id] ?? Duration.zero),
         const SizedBox(height: 14),
         for (final pair in [
           [('Current streak', dayCount(streak.current)), ('Best streak', dayCount(streak.best))],

@@ -5,7 +5,7 @@ import 'package:sqlite3/sqlite3.dart';
 import 'stats.dart';
 
 class Hobby {
-  const Hobby(this.id, this.name, this.emoji, this.color, {this.archived = false});
+  const Hobby(this.id, this.name, this.emoji, this.color, {this.archived = false, this.weeklyGoal});
   final int id;
   final String name;
   final String emoji;
@@ -13,6 +13,9 @@ class Hobby {
   /// 0xRRGGBB
   final int color;
   final bool archived;
+
+  /// Null when there is no goal.
+  final Duration? weeklyGoal;
 }
 
 class Session {
@@ -129,17 +132,30 @@ class Store {
   /// Any hobby, archived or not.
   Hobby hobby(int id) => _hobby(_db.select('SELECT * FROM hobbies WHERE id = ?', [id]).first);
 
-  static Hobby _hobby(Row r) =>
-      Hobby(r['id'] as int, r['name'] as String, r['emoji'] as String, r['color'] as int, archived: r['archived'] == 1);
+  static Hobby _hobby(Row r) => Hobby(
+    r['id'] as int,
+    r['name'] as String,
+    r['emoji'] as String,
+    r['color'] as int,
+    archived: r['archived'] == 1,
+    weeklyGoal: r['weekly_goal_minutes'] == null ? null : Duration(minutes: r['weekly_goal_minutes'] as int),
+  );
 
-  void addHobby(String name, String emoji, int color) =>
-      _db.execute('INSERT INTO hobbies (name, emoji, color) VALUES (?, ?, ?)', [name, emoji, color]);
+  void addHobby(String name, String emoji, int color, {Duration? goal}) => _db.execute(
+    'INSERT INTO hobbies (name, emoji, color, weekly_goal_minutes) VALUES (?, ?, ?, ?)',
+    [name, emoji, color, goal?.inMinutes],
+  );
 
-  void updateHobby(int id, String name, String emoji, int color) =>
-      _db.execute('UPDATE hobbies SET name = ?, emoji = ?, color = ? WHERE id = ?', [name, emoji, color, id]);
+  void updateHobby(int id, String name, String emoji, int color, {Duration? goal}) => _db.execute(
+    'UPDATE hobbies SET name = ?, emoji = ?, color = ?, weekly_goal_minutes = ? WHERE id = ?',
+    [name, emoji, color, goal?.inMinutes, id],
+  );
 
   void setArchived(int id, bool archived) =>
       _db.execute('UPDATE hobbies SET archived = ? WHERE id = ?', [archived ? 1 : 0, id]);
+
+  /// A finished session, or null if it is still running or does not exist.
+  Session? finishedSession(int id) => sessions().where((s) => s.id == id).firstOrNull;
 
   /// Finished sessions, newest first.
   List<Session> sessions({int? hobbyId}) => [

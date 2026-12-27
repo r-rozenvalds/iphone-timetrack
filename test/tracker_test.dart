@@ -232,6 +232,66 @@ void main() {
     other.close();
   });
 
+  test('the result of a session: milestone, goal and streak', () async {
+    store.updateHobby(1, 'Japanese', '🇯🇵', 0, goal: const Duration(hours: 2));
+    // t0 is a Sunday; 9 h 30 m before this week, 1 h 30 m yesterday.
+    store.addSession(1, DateTime(2026, 12, 10, 8), DateTime(2026, 12, 10, 16));
+    store.addSession(1, DateTime(2026, 12, 26, 10), DateTime(2026, 12, 26, 11, 30));
+    final t = tracker();
+    await t.start(store.hobby(1));
+    now = t0.add(const Duration(minutes: 20));
+    await t.stop();
+    final first = t.takeResult()!;
+    expect((first.worked.inMinutes, first.total.inMinutes), (20, 590));
+    expect((first.milestone, first.goalReached, first.streak), (null, false, 2));
+    expect(t.takeResult(), isNull);
+
+    await t.start(store.hobby(1));
+    // Stopped on the lock screen, seen when the app opens the next day.
+    tap('stop', t.running!.id, now.add(const Duration(minutes: 9)));
+    now = now.add(const Duration(minutes: 9));
+    await t.sync();
+    final second = t.takeResult()!;
+    expect((second.milestone, second.goalReached), (null, false));
+    await t.start(store.hobby(1));
+    now = now.add(const Duration(seconds: 65));
+    await t.stop();
+    final third = t.takeResult()!;
+    expect((third.milestone, third.goalReached), (10, true));
+  });
+
+  test('switching hobbies or a few seconds do not interrupt, a milestone does', () async {
+    final [japanese, bass] = store.hobbies();
+    final t = tracker();
+    await t.start(japanese);
+    now = t0.add(const Duration(seconds: 30));
+    await t.stop();
+    expect(t.takeResult(), isNull);
+    await t.start(japanese);
+    now = t0.add(const Duration(hours: 1));
+    await t.start(bass);
+    expect(t.takeResult(), isNull);
+    now = t0.add(const Duration(hours: 12));
+    await t.start(japanese);
+    expect(t.takeResult()!.milestone, 10);
+  });
+
+  test('goals survive a backup', () {
+    store.updateHobby(2, 'Bass', '🎸', 1, goal: const Duration(hours: 5));
+    store.importJson(store.exportJson(t0));
+    expect(store.hobby(2).weeklyGoal, const Duration(hours: 5));
+    expect(store.hobby(1).weeklyGoal, isNull);
+  });
+
+  test('comparisons', () {
+    expect(comparison(const Duration(minutes: 90), 'Bass'), isNull);
+    expect(comparison(const Duration(hours: 5), 'Bass'), "That's as long as 2 films");
+    expect(comparison(const Duration(hours: 24), 'Bass'), "That's 1 full day of Bass");
+    expect(comparison(const Duration(hours: 127), 'Bass'), "That's over 5 full days of Bass");
+    expect(milestonePassed(const Duration(hours: 999), const Duration(hours: 1001)), 1000);
+    expect(milestonePassed(const Duration(hours: 1999), const Duration(hours: 2001)), 2000);
+  });
+
   test('milestones and clock', () {
     expect(milestonesAround(Duration.zero), (0, 10));
     expect(milestonesAround(const Duration(hours: 10)), (10, 25));
@@ -265,7 +325,13 @@ void main() {
     await tester.tap(find.text('Stop'));
     await tester.pump();
     await tester.pump();
+    await tester.pump(const Duration(seconds: 2));
+    expect(find.text('+1m'), findsOneWidget);
+    await tester.tap(find.text('Done'));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 1));
     expect(find.text('Stop'), findsNothing);
+    expect(find.byTooltip('Start Bass'), findsOneWidget);
     expect(store.finished(store.hobbies().last.id), const Duration(minutes: 1, seconds: 5));
   });
 
@@ -305,6 +371,8 @@ void main() {
     await tester.enterText(find.widgetWithText(TextField, 'Name'), 'Drawing');
     await settle(tester);
     await tester.tap(find.text('🎨'));
+    await tester.tap(find.byTooltip('Raise goal'));
+    await tester.tap(find.byTooltip('Raise goal'));
     await tester.tap(find.text('Save'));
     await settle(tester);
     await tester.tap(find.textContaining('Drawing'));
@@ -316,6 +384,8 @@ void main() {
     await tester.tap(find.text('Save'));
     await settle(tester);
     expect(store.finished(3), const Duration(minutes: 45));
+    expect(store.hobby(3).weeklyGoal, const Duration(hours: 1));
+    expect(find.text('45m of 1h this week'), findsOneWidget);
     expect(find.text('Current streak'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('Today'), 300, scrollable: find.byType(Scrollable).first);
     await tester.tap(find.byTooltip('Edit hobby'));

@@ -64,14 +64,76 @@ class Lifetime extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 6),
-        LinearProgressIndicator(
-          value: (total.inSeconds / 3600 - from) / (to - from),
-          minHeight: 8,
-          borderRadius: BorderRadius.circular(4),
-          color: tint,
-          backgroundColor: Colors.white12,
-        ),
+        SmoothBar((total.inSeconds / 3600 - from) / (to - from), tint),
       ],
+    );
+  }
+}
+
+/// How long an animation takes; nothing when the phone is set to reduce motion.
+Duration motion(BuildContext context, int milliseconds) =>
+    MediaQuery.disableAnimationsOf(context) ? Duration.zero : Duration(milliseconds: milliseconds);
+
+/// A progress bar that fills up, and glides when its value changes.
+class SmoothBar extends StatelessWidget {
+  const SmoothBar(this.value, this.color, {super.key});
+  final double value;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => TweenAnimationBuilder<double>(
+    tween: Tween(begin: 0, end: value.clamp(0.0, 1.0)),
+    duration: motion(context, 700),
+    curve: Curves.easeOutCubic,
+    builder: (context, value, _) => LinearProgressIndicator(
+      value: value,
+      minHeight: 8,
+      borderRadius: BorderRadius.circular(4),
+      color: color,
+      backgroundColor: Colors.white12,
+    ),
+  );
+}
+
+/// This week against the weekly goal; nothing without a goal.
+class GoalLine extends StatelessWidget {
+  const GoalLine(this.hobby, this.week, {super.key});
+  final Hobby hobby;
+  final Duration week;
+
+  @override
+  Widget build(BuildContext context) {
+    final goal = hobby.weeklyGoal;
+    if (goal == null) return const SizedBox.shrink();
+    final done = week >= goal;
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 20,
+            height: 20,
+            child: done
+                ? Icon(Icons.check_circle_rounded, size: 20, color: tintOf(hobby))
+                : Padding(
+                    padding: const EdgeInsets.all(2),
+                    child: CircularProgressIndicator(
+                      value: week.inSeconds / goal.inSeconds,
+                      strokeWidth: 4,
+                      color: tintOf(hobby),
+                      backgroundColor: Colors.white12,
+                    ),
+                  ),
+          ),
+          const SizedBox(width: 8),
+          Flexible(
+            child: Text(
+              done ? 'Weekly goal reached: ${short(week)}' : '${short(week)} of ${short(goal)} this week',
+              style: const TextStyle(color: Colors.white70),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

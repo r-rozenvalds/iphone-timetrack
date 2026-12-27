@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../store.dart';
+import '../time_text.dart';
 import '../tracker.dart';
 import 'common.dart';
 
@@ -42,6 +43,9 @@ class _HobbyEditorState extends State<HobbyEditor> {
   late final _name = TextEditingController(text: widget.hobby?.name);
   late final _emoji = TextEditingController(text: widget.hobby?.emoji ?? _emojis.first);
   late int _color = widget.hobby?.color ?? _unusedColor();
+  late Duration _goal = widget.hobby?.weeklyGoal ?? Duration.zero;
+
+  static const _goalStep = Duration(minutes: 30);
 
   int _unusedColor() {
     final used = {for (final h in widget.tracker.store.hobbies()) h.color};
@@ -61,9 +65,12 @@ class _HobbyEditorState extends State<HobbyEditor> {
     final name = _name.text.trim();
     final emoji = _emoji.text.trim();
     final hobby = widget.hobby;
+    final goal = _goal > Duration.zero ? _goal : null;
     Navigator.pop(context);
     await widget.tracker.edit(
-      (store) => hobby == null ? store.addHobby(name, emoji, _color) : store.updateHobby(hobby.id, name, emoji, _color),
+      (store) => hobby == null
+          ? store.addHobby(name, emoji, _color, goal: goal)
+          : store.updateHobby(hobby.id, name, emoji, _color, goal: goal),
     );
   }
 
@@ -160,6 +167,30 @@ class _HobbyEditorState extends State<HobbyEditor> {
                     ),
                   ),
                 ),
+            ],
+          ),
+          const SizedBox(height: 28),
+          Row(
+            children: [
+              const Expanded(child: Text('Weekly goal', style: TextStyle(fontSize: 18))),
+              IconButton.filledTonal(
+                tooltip: 'Lower goal',
+                onPressed: _goal > Duration.zero ? () => setState(() => _goal -= _goalStep) : null,
+                icon: const Icon(Icons.remove_rounded),
+              ),
+              SizedBox(
+                width: 84,
+                child: Text(
+                  _goal == Duration.zero ? 'None' : short(_goal),
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+                ),
+              ),
+              IconButton.filledTonal(
+                tooltip: 'Raise goal',
+                onPressed: _goal < const Duration(hours: 80) ? () => setState(() => _goal += _goalStep) : null,
+                icon: const Icon(Icons.add_rounded),
+              ),
             ],
           ),
           if (widget.hobby != null) ...[
