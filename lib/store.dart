@@ -1,13 +1,16 @@
+import 'dart:convert';
+
 import 'package:sqlite3/sqlite3.dart';
 
 class Hobby {
-  const Hobby(this.id, this.name, this.emoji, this.color);
+  const Hobby(this.id, this.name, this.emoji, this.color, {this.archived = false});
   final int id;
   final String name;
   final String emoji;
 
   /// 0xRRGGBB
   final int color;
+  final bool archived;
 }
 
 class Session {
@@ -51,6 +54,7 @@ class Store {
     _db.execute('PRAGMA foreign_keys = ON');
     if (_db.userVersion < 1) _create();
     if (_db.userVersion < 2) _addPauses();
+    if (_db.userVersion < 3) _addSettings();
   }
 
   final Database _db;
@@ -96,6 +100,11 @@ class Store {
     _db.userVersion = 2;
   });
 
+  void _addSettings() => _transaction(() {
+    _db.execute('CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)');
+    _db.userVersion = 3;
+  });
+
   void _transaction(void Function() body) {
     _db.execute('BEGIN IMMEDIATE');
     try {
@@ -108,9 +117,156 @@ class Store {
   }
 
   List<Hobby> hobbies() => [
-    for (final r in _db.select('SELECT * FROM hobbies WHERE archived = 0 ORDER BY id'))
-      Hobby(r['id'] as int, r['name'] as String, r['emoji'] as String, r['color'] as int),
+    for (final r in _db.select('SELECT * FROM hobbies WHERE archived = 0 ORDER BY id')) _hobby(r),
   ];
+
+  List<Hobby> archivedHobbies() => [
+    for (final r in _db.select('SELECT * FROM hobbies WHERE archived = 1 ORDER BY id')) _hobby(r),
+  ];
+
+  /// Any hobby, archived or not.
+  Hobby hobby(int id) => _hobby(_db.select('SELECT * FROM hobbies WHERE id = ?', [id]).first);
+
+  static Hobby _hobby(Row r) =>
+      Hobby(r['id'] as int, r['name'] as String, r['emoji'] as String, r['color'] as int, archived: r['archived'] == 1);
+
+  void addHobby(String name, String emoji, int color) =>
+      _db.execute('INSERT INTO hobbies (name, emoji, color) VALUES (?, ?, ?)', [name, emoji, color]);
+
+  void updateHobby(int id, String name, String emoji, int color) =>
+      _db.execute('UPDATE hobbies SET name = ?, emoji = ?, color = ? WHERE id = ?', [name, emoji, color, id]);
+
+  void setArchived(int id, bool archived) =>
+      _db.execute('UPDATE hobbies SET archived = ? WHERE id = ?', [archived ? 1 : 0, id]);
+
+  /// Finished sessions, newest first.
+  List<Session> sessions({int? hobbyId}) => [
+    for (final r in _db.select(
+      '''
+      SELECT s.*, COALESCE((SELECT SUM(p.end_ms - p.start_ms) FROM pauses p WHERE p.session_id = s.id), 0) AS paused
+      FROM sessions s WHERE s.end_ms IS NOT NULL AND (?1 IS NULL OR s.hobby_id = ?1)
+      ORDER BY s.start_ms DESC, s.id DESC''',
+      [hobbyId],
+    ))
+      Session(
+        r['id'] as int,
+        r['hobby_id'] as int,
+        _time(r['start_ms'] as int),
+        end: _time(r['end_ms'] as int),
+        paused: Duration(milliseconds: r['paused'] as int),
+      ),
+  ];
+
+  /// The session's pauses in order. One that is still open lasts until [now].
+  List<(DateTime, DateTime)> pauses(int sessionId, DateTime now) => [
+    for (final r in _db.select('SELECT * FROM pauses WHERE session_id = ? ORDER BY start_ms', [sessionId]))
+      (_time(r['start_ms'] as int), r['end_ms'] == null ? now : _time(r['end_ms'] as int)),
+  ];
+
+  void addSession(int hobbyId, DateTime start, DateTime end) => _db.execute(
+    'INSERT INTO sessions (hobby_id, start_ms, end_ms) VALUES (?, ?, ?)',
+    [hobbyId, start.millisecondsSinceEpoch, end.millisecondsSinceEpoch],
+  );
+
+  /// Corrects a session. A running one ends here. Pauses are cut to fit the new times.
+  void updateSession(int id, int hobbyId, DateTime start, DateTime end) => _transaction(() {
+    final from = start.millisecondsSinceEpoch;
+    final to = end.millisecondsSinceEpoch;
+    _db.execute('DELETE FROM pauses WHERE session_id = ? AND (start_ms >= ? OR end_ms <= ?)', [id, to, from]);
+    _db.execute(
+      'UPDATE pauses SET start_ms = MAX(start_ms, ?), end_ms = MIN(COALESCE(end_ms, ?), ?) WHERE session_id = ?',
+      [from, to, to, id],
+    );
+    _db.execute('UPDATE sessions SET hobby_id = ?, start_ms = ?, end_ms = ? WHERE id = ?', [hobbyId, from, to, id]);
+  });
+
+  void deleteSession(int id) => _db.execute('DELETE FROM sessions WHERE id = ?', [id]);
+
+  DateTime? get lastBackup {
+    final rows = _db.select("SELECT value FROM settings WHERE key = 'last_backup_ms'");
+    return rows.isEmpty ? null : _time(int.parse(rows.first['value'] as String));
+  }
+
+  set lastBackup(DateTime? at) =>
+      _db.execute("INSERT OR REPLACE INTO settings VALUES ('last_backup_ms', ?)", ['${at!.millisecondsSinceEpoch}']);
+
+  /// Hobbies and finished sessions as JSON. A running timer is left out.
+  String exportJson(DateTime now) => const JsonEncoder.withIndent(' ').convert({
+    'format': _backupFormat,
+    'version': 1,
+    'exportedAt': now.toUtc().toIso8601String(),
+    'hobbies': [
+      for (final r in _db.select('SELECT * FROM hobbies ORDER BY id'))
+        {
+          'id': r['id'],
+          'name': r['name'],
+          'emoji': r['emoji'],
+          'color': r['color'],
+          'weeklyGoalMinutes': r['weekly_goal_minutes'],
+          'archived': r['archived'] == 1,
+        },
+    ],
+    'sessions': [
+      for (final r in _db.select('SELECT * FROM sessions WHERE end_ms IS NOT NULL ORDER BY id'))
+        {
+          'id': r['id'],
+          'hobbyId': r['hobby_id'],
+          'startMs': r['start_ms'],
+          'endMs': r['end_ms'],
+          'note': r['note'],
+          'pauses': [
+            for (final (start, end) in pauses(r['id'] as int, now))
+              [start.millisecondsSinceEpoch, end.millisecondsSinceEpoch],
+          ],
+        },
+    ],
+  });
+
+  static const _backupFormat = 'timetrack-backup';
+
+  /// How many sessions a backup holds. Throws a [FormatException] if the text is not a backup.
+  static int sessionsInBackup(String text) => (_decode(text)['sessions'] as List).length;
+
+  static Map<String, Object?> _decode(String text) {
+    final data = jsonDecode(text);
+    if (data is! Map<String, Object?> ||
+        data['format'] != _backupFormat ||
+        data['hobbies'] is! List ||
+        data['sessions'] is! List) {
+      throw const FormatException('This is not a Timetrack backup');
+    }
+    if (data['version'] != 1) throw const FormatException('This backup is from a newer version of the app');
+    return data;
+  }
+
+  /// Replaces everything with the backup. If anything in it is wrong, nothing changes.
+  void importJson(String text) {
+    final data = _decode(text);
+    _transaction(() {
+      if (running() != null) throw StateError('Stop the timer first');
+      _db.execute('DELETE FROM pauses; DELETE FROM sessions; DELETE FROM hobbies;');
+      for (final h in (data['hobbies']! as List).cast<Map<String, Object?>>()) {
+        _db.execute(
+          'INSERT INTO hobbies (id, name, emoji, color, weekly_goal_minutes, archived) VALUES (?, ?, ?, ?, ?, ?)',
+          [h['id'], h['name'], h['emoji'], h['color'], h['weeklyGoalMinutes'], h['archived'] == true ? 1 : 0],
+        );
+      }
+      for (final s in (data['sessions']! as List).cast<Map<String, Object?>>()) {
+        // A missing end would become a running timer.
+        if (s['endMs'] is! int) throw const FormatException('A session in this backup has no end');
+        _db.execute('INSERT INTO sessions (id, hobby_id, start_ms, end_ms, note) VALUES (?, ?, ?, ?, ?)', [
+          s['id'],
+          s['hobbyId'],
+          s['startMs'],
+          s['endMs'],
+          s['note'],
+        ]);
+        for (final p in (s['pauses']! as List).cast<List<Object?>>()) {
+          _db.execute('INSERT INTO pauses (session_id, start_ms, end_ms) VALUES (?, ?, ?)', [s['id'], p[0], p[1]]);
+        }
+      }
+    });
+  }
 
   Session? running() {
     final rows = _db.select('SELECT * FROM sessions WHERE end_ms IS NULL');

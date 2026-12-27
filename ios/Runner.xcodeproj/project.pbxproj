@@ -19,6 +19,7 @@
 		7A11AC710000000000000011 /* TimerActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A11AC710000000000000001 /* TimerActivity.swift */; };
 		7A11AC710000000000000012 /* TimerActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A11AC710000000000000001 /* TimerActivity.swift */; };
 		7A11AC710000000000000013 /* LiveActivityPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A11AC710000000000000002 /* LiveActivityPlugin.swift */; };
+		7A11AC710000000000000016 /* BackupPlugin.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A11AC710000000000000006 /* BackupPlugin.swift */; };
 		7A11AC710000000000000014 /* LiveActivityBundle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7A11AC710000000000000003 /* LiveActivityBundle.swift */; };
 		7A11AC710000000000000015 /* LiveActivity.appex in Embed Foundation Extensions */ = {isa = PBXBuildFile; fileRef = 7A11AC710000000000000005 /* LiveActivity.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
@@ -84,6 +85,7 @@
 		97C147021CF9000F007C117D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		7A11AC710000000000000001 /* TimerActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TimerActivity.swift; sourceTree = "<group>"; };
 		7A11AC710000000000000002 /* LiveActivityPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivityPlugin.swift; sourceTree = "<group>"; };
+		7A11AC710000000000000006 /* BackupPlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BackupPlugin.swift; sourceTree = "<group>"; };
 		7A11AC710000000000000003 /* LiveActivityBundle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LiveActivityBundle.swift; sourceTree = "<group>"; };
 		7A11AC710000000000000004 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		7A11AC710000000000000005 /* LiveActivity.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = LiveActivity.appex; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -161,6 +163,7 @@
 				1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */,
 				74858FAE1ED2DC5600515810 /* AppDelegate.swift */,
 				7A11AC710000000000000002 /* LiveActivityPlugin.swift */,
+				7A11AC710000000000000006 /* BackupPlugin.swift */,
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 			);
@@ -366,6 +369,7 @@
 			files = (
 				74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */,
 				7A11AC710000000000000013 /* LiveActivityPlugin.swift in Sources */,
+				7A11AC710000000000000016 /* BackupPlugin.swift in Sources */,
 				7A11AC710000000000000011 /* TimerActivity.swift in Sources */,
 				1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */,
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,

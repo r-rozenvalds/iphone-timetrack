@@ -6,6 +6,11 @@ import 'live_activity.dart';
 import 'store.dart';
 import 'time_text.dart';
 import 'tracker.dart';
+import 'ui/common.dart';
+import 'ui/history_screen.dart';
+import 'ui/hobby_editor.dart';
+import 'ui/session_editor.dart';
+import 'ui/settings_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -36,24 +41,43 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   late final AppLifecycleListener _lifecycle;
-  late final Timer _tick;
+  Timer? _tick;
 
   @override
   void initState() {
     super.initState();
     _lifecycle = AppLifecycleListener(onResume: widget.tracker.sync);
-    // Only redraws the clock; the time itself comes from the stored start.
-    _tick = Timer.periodic(const Duration(seconds: 1), (_) {
-      final session = widget.tracker.running;
-      if (session != null && session.pausedAt == null) setState(() {});
-    });
+    widget.tracker.addListener(_scheduleTick);
     unawaited(widget.tracker.sync());
+  }
+
+  /// Redraws the clock exactly when its next second begins, so it matches the lock screen. The time itself comes
+  /// from the stored start.
+  void _scheduleTick() {
+    _tick?.cancel();
+    final session = widget.tracker.running;
+    if (session == null || session.pausedAt != null) return;
+    final intoSecond = widget.tracker.elapsed(session).inMilliseconds % 1000;
+    _tick = Timer(Duration(milliseconds: 1000 - intoSecond), () {
+      setState(() {});
+      _scheduleTick();
+    });
+  }
+
+  void _open(Widget screen) => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => screen));
+
+  bool get _backupDue {
+    final store = widget.tracker.store;
+    final last = store.lastBackup;
+    final old = last == null || widget.tracker.now().difference(last) > const Duration(days: 30);
+    return old && store.sessions().length >= 10;
   }
 
   @override
   void dispose() {
     _lifecycle.dispose();
-    _tick.cancel();
+    _tick?.cancel();
+    widget.tracker.removeListener(_scheduleTick);
     super.dispose();
   }
 
@@ -69,8 +93,28 @@ class _HomeScreenState extends State<HomeScreen> {
           child: ListView(
             padding: const EdgeInsets.all(20),
             children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  IconButton(
+                    tooltip: 'History',
+                    onPressed: () => _open(HistoryScreen(tracker)),
+                    icon: const Icon(Icons.history_rounded),
+                  ),
+                  IconButton(
+                    tooltip: 'Settings',
+                    onPressed: () => _open(SettingsScreen(tracker)),
+                    icon: const Icon(Icons.settings_rounded),
+                  ),
+                ],
+              ),
               if (session != null)
-                _RunningCard(tracker, hobbies.firstWhere((h) => h.id == session.hobbyId), session)
+                _RunningCard(
+                  tracker,
+                  tracker.store.hobby(session.hobbyId),
+                  session,
+                  onForgotten: () => _open(SessionEditor(tracker, session: tracker.running)),
+                )
               else
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 24),
@@ -78,7 +122,21 @@ class _HomeScreenState extends State<HomeScreen> {
                 ),
               const SizedBox(height: 12),
               for (final hobby in hobbies)
-                if (hobby.id != session?.hobbyId) _HobbyCard(tracker, hobby),
+                if (hobby.id != session?.hobbyId)
+                  _HobbyCard(tracker, hobby, onOpen: () => _open(HistoryScreen(tracker, hobbyId: hobby.id))),
+              const SizedBox(height: 14),
+              TextButton.icon(
+                onPressed: () => _open(HobbyEditor(tracker)),
+                icon: const Icon(Icons.add_rounded),
+                label: const Text('Add hobby'),
+              ),
+              if (_backupDue)
+                ListTile(
+                  leading: const Icon(Icons.save_alt_rounded),
+                  title: const Text('Time for a backup'),
+                  subtitle: const Text('Your history is only on this phone'),
+                  onTap: () => _open(SettingsScreen(tracker)),
+                ),
               const SizedBox(height: 12),
               Text(tracker.status, style: const TextStyle(fontSize: 12, color: Colors.white38)),
             ],
@@ -89,17 +147,16 @@ class _HomeScreenState extends State<HomeScreen> {
   );
 }
 
-Color _tint(Hobby hobby) => Color(0xFF000000 | hobby.color);
-
 class _RunningCard extends StatelessWidget {
-  const _RunningCard(this.tracker, this.hobby, this.session);
+  const _RunningCard(this.tracker, this.hobby, this.session, {required this.onForgotten});
+  final VoidCallback onForgotten;
   final Tracker tracker;
   final Hobby hobby;
   final Session session;
 
   @override
   Widget build(BuildContext context) {
-    final tint = _tint(hobby);
+    final tint = tintOf(hobby);
     final paused = session.pausedAt != null;
     return Container(
       padding: const EdgeInsets.all(24),
@@ -131,7 +188,16 @@ class _RunningCard extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 16),
-          _Lifetime(tracker.total(hobby), tint),
+          Lifetime(tracker.total(hobby), tint),
+          if (tracker.elapsed(session) >= const Duration(hours: 4)) ...[
+            const SizedBox(height: 16),
+            TextButton.icon(
+              style: TextButton.styleFrom(foregroundColor: Colors.white, backgroundColor: Colors.black26),
+              onPressed: onForgotten,
+              icon: const Icon(Icons.help_outline_rounded),
+              label: const Text('Over 4 hours. Forgot to stop?'),
+            ),
+          ],
           const SizedBox(height: 24),
           Row(
             children: [
@@ -195,82 +261,51 @@ class _BigButton extends StatelessWidget {
 }
 
 class _HobbyCard extends StatelessWidget {
-  const _HobbyCard(this.tracker, this.hobby);
+  const _HobbyCard(this.tracker, this.hobby, {required this.onOpen});
+  final VoidCallback onOpen;
   final Tracker tracker;
   final Hobby hobby;
 
   @override
   Widget build(BuildContext context) {
-    final tint = _tint(hobby);
-    return Container(
+    final tint = tintOf(hobby);
+    return Card(
       margin: const EdgeInsets.only(top: 14),
-      padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(borderRadius: BorderRadius.circular(28), color: tint.withValues(alpha: 0.14)),
-      child: Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '${hobby.emoji}  ${hobby.name}',
-                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
-                ),
-                const SizedBox(height: 8),
-                _Lifetime(tracker.total(hobby), tint),
-              ],
-            ),
-          ),
-          const SizedBox(width: 16),
-          IconButton.filled(
-            tooltip: 'Start ${hobby.name}',
-            style: IconButton.styleFrom(backgroundColor: tint, foregroundColor: Colors.black),
-            iconSize: 36,
-            onPressed: () => tracker.start(hobby),
-            icon: const Icon(Icons.play_arrow_rounded),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-/// The lifetime total and the bar towards the next milestone.
-class _Lifetime extends StatelessWidget {
-  const _Lifetime(this.total, this.tint);
-  final Duration total;
-  final Color tint;
-
-  @override
-  Widget build(BuildContext context) {
-    final (from, to) = milestonesAround(total);
-    final progress = (total.inSeconds / 3600 - from) / (to - from);
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text.rich(
-          TextSpan(
+      elevation: 0,
+      color: tint.withValues(alpha: 0.14),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(28)),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: onOpen,
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Row(
             children: [
-              TextSpan(
-                text: '${total.inHours}h ${total.inMinutes % 60}m',
-                style: TextStyle(fontSize: 32, fontWeight: FontWeight.w800, color: tint),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${hobby.emoji}  ${hobby.name}',
+                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 8),
+                    Lifetime(tracker.total(hobby), tint),
+                  ],
+                ),
               ),
-              TextSpan(
-                text: '  next: ${to}h',
-                style: const TextStyle(color: Colors.white54),
+              const SizedBox(width: 16),
+              IconButton.filled(
+                tooltip: 'Start ${hobby.name}',
+                style: IconButton.styleFrom(backgroundColor: tint, foregroundColor: Colors.black),
+                iconSize: 36,
+                onPressed: () => tracker.start(hobby),
+                icon: const Icon(Icons.play_arrow_rounded),
               ),
             ],
           ),
         ),
-        const SizedBox(height: 6),
-        LinearProgressIndicator(
-          value: progress,
-          minHeight: 8,
-          borderRadius: BorderRadius.circular(4),
-          color: tint,
-          backgroundColor: Colors.white12,
-        ),
-      ],
+      ),
     );
   }
 }

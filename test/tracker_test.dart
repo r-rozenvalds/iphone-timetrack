@@ -1,5 +1,6 @@
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:timetrack/live_activity.dart';
 import 'package:timetrack/main.dart';
@@ -169,7 +170,7 @@ void main() {
   test('a database from build 1 keeps its sessions and gains pauses', () {
     final db = sqlite3.openInMemory();
     Store.on(db);
-    db.execute('DROP TABLE pauses');
+    db.execute('DROP TABLE pauses; DROP TABLE settings;');
     db.userVersion = 1;
     db.execute('INSERT INTO sessions (hobby_id, start_ms, end_ms) VALUES (1, 0, 60000), (1, 100000, NULL)');
     final upgraded = Store.on(db);
@@ -177,6 +178,57 @@ void main() {
     upgraded.pause(DateTime.fromMillisecondsSinceEpoch(160000));
     expect(upgraded.running()!.worked(DateTime.now()), const Duration(minutes: 1));
     upgraded.close();
+  });
+
+  test('correcting a session cuts its pauses to fit', () {
+    DateTime at(int minutes) => t0.add(Duration(minutes: minutes));
+    store.start(1, t0);
+    store.pause(at(10));
+    store.resume(at(20));
+    store.pause(at(50));
+    final id = store.running()!.id;
+    final pauses = store.pauses(id, at(600));
+    expect(endAfter(t0, const Duration(minutes: 30), pauses), at(40));
+    expect(workedBetween(t0, at(40), pauses), const Duration(minutes: 30));
+    // A forgotten timer: the open pause after the real end goes away.
+    store.updateSession(id, 1, t0, at(40));
+    expect(store.running(), isNull);
+    expect(store.finished(1), const Duration(minutes: 30));
+    store.updateSession(id, 2, at(15), at(40));
+    expect(store.finished(1), Duration.zero);
+    expect(store.finished(2), const Duration(minutes: 20));
+    expect(store.sessions().single.paused, const Duration(minutes: 5));
+    store.deleteSession(id);
+    expect(store.sessions(), isEmpty);
+    expect(store.pauses(id, at(600)), isEmpty);
+  });
+
+  test('a backup restores everything, and a broken one changes nothing', () {
+    store.addHobby('Drawing', '🎨', 0x36D6E7);
+    store.setArchived(2, true);
+    store.start(3, t0);
+    store.pause(t0.add(const Duration(minutes: 10)));
+    store.resume(t0.add(const Duration(minutes: 15)));
+    store.stop(t0.add(const Duration(minutes: 30)));
+    final backup = store.exportJson(t0);
+    expect(Store.sessionsInBackup(backup), 1);
+
+    final other = Store.inMemory()..addSession(1, t0, t0.add(const Duration(hours: 1)));
+    expect(() => other.importJson('{"hello": 1}'), throwsFormatException);
+    expect(() => other.importJson(backup.replaceFirst('"hobbyId": 3', '"hobbyId": 99')), throwsA(anything));
+    expect(
+      () => other.importJson(backup.replaceFirst(RegExp('"endMs": [0-9]+'), '"endMs": null')),
+      throwsFormatException,
+    );
+    expect(other.finished(1), const Duration(hours: 1));
+
+    other.importJson(backup);
+    expect(other.exportJson(t0), backup);
+    expect(other.finished(3), const Duration(minutes: 25));
+    expect(other.archivedHobbies().single.name, 'Bass');
+    other.start(1, t0);
+    expect(() => other.importJson(backup), throwsStateError);
+    other.close();
   });
 
   test('milestones and clock', () {
@@ -214,5 +266,83 @@ void main() {
     await tester.pump();
     expect(find.text('Stop'), findsNothing);
     expect(store.finished(store.hobbies().last.id), const Duration(minutes: 1, seconds: 5));
+  });
+
+  Future<void> settle(WidgetTester tester) async {
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(const Duration(milliseconds: 200));
+    }
+  }
+
+  Future<void> open(WidgetTester tester, Tracker t) async {
+    tester.view.physicalSize = const Size(402 * 3, 874 * 3);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(TimetrackApp(t));
+    await settle(tester);
+  }
+
+  testWidgets('the clock turns over at the session\'s own second', (tester) async {
+    store.start(1, t0);
+    now = t0.add(const Duration(milliseconds: 10700));
+    await open(tester, tracker());
+    expect(find.text('0:00:10'), findsOneWidget);
+    // Re-align: the next tick is due 300 ms after this rebuild.
+    now = t0.add(const Duration(milliseconds: 10700));
+    await tester.pumpWidget(const SizedBox());
+    await tester.pumpWidget(TimetrackApp(tracker()));
+    await tester.pump();
+    now = t0.add(const Duration(seconds: 11));
+    await tester.pump(const Duration(milliseconds: 300));
+    expect(find.text('0:00:11'), findsOneWidget);
+  });
+
+  testWidgets('add a hobby, then a session for it, then archive it', (tester) async {
+    await open(tester, tracker());
+    await tester.tap(find.text('Add hobby'));
+    await settle(tester);
+    await tester.enterText(find.widgetWithText(TextField, 'Name'), 'Drawing');
+    await settle(tester);
+    await tester.tap(find.text('🎨'));
+    await tester.tap(find.text('Save'));
+    await settle(tester);
+    await tester.tap(find.textContaining('Drawing'));
+    await settle(tester);
+    await tester.tap(find.text('Add session'));
+    await settle(tester);
+    await tester.tap(find.text('45m'));
+    await settle(tester);
+    await tester.tap(find.text('Save'));
+    await settle(tester);
+    expect(store.finished(3), const Duration(minutes: 45));
+    expect(find.text('Today'), findsOneWidget);
+    await tester.tap(find.byTooltip('Edit hobby'));
+    await settle(tester);
+    await tester.tap(find.text('Archive'));
+    await settle(tester);
+    await tester.tap(find.widgetWithText(TextButton, 'Archive'));
+    await settle(tester);
+    expect(find.textContaining('Drawing'), findsNothing);
+    await tester.tap(find.byTooltip('Settings'));
+    await settle(tester);
+    await tester.tap(find.text('Bring back'));
+    await settle(tester);
+    expect(store.hobbies().last.name, 'Drawing');
+  });
+
+  testWidgets('a forgotten timer gets its real end', (tester) async {
+    store.start(1, t0);
+    now = t0.add(const Duration(hours: 11));
+    await open(tester, tracker());
+    await tester.tap(find.textContaining('Forgot to stop?'));
+    await settle(tester);
+    expect(find.text('When did you stop?'), findsOneWidget);
+    await tester.tap(find.text('1h 30m'));
+    await settle(tester);
+    await tester.tap(find.text('Save'));
+    await settle(tester);
+    expect(store.running(), isNull);
+    expect(store.finished(1), const Duration(minutes: 90));
+    expect(calls.last, 'hide');
   });
 }

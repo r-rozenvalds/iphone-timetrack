@@ -32,6 +32,9 @@ class Tracker extends ChangeNotifier {
   Future<void> resume() => _change(() => store.resume(now()));
   Future<void> stop() => _change(() => store.stop(now()));
 
+  /// Any other change to the data, such as correcting a session.
+  Future<void> edit(void Function(Store store) change) => _change(() => change(store));
+
   /// Run when the app opens or returns to the foreground.
   Future<void> sync() => _change(() {});
 
@@ -54,7 +57,7 @@ class Tracker extends ChangeNotifier {
       await live.hide();
       return;
     }
-    final hobby = store.hobbies().firstWhere((h) => h.id == session.hobbyId);
+    final hobby = store.hobby(session.hobbyId);
     status = 'Lock-screen timer: ${await live.show(hobby, session, store.finished(hobby.id))}';
     notifyListeners();
   }

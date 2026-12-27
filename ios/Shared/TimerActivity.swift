@@ -36,7 +36,9 @@ extension TimerAttributes {
   /// The worked time when it stands still (paused or stopped); nil while it ticks.
   func frozenSeconds(_ state: ContentState) -> Double? {
     guard let at = state.endedAt ?? state.pausedAt else { return nil }
-    return max(0, at.timeIntervalSince(effectiveStart(state)))
+    // Whole seconds, rounded down like the app's clock; the formatter would round 10.7 s up to 11.
+    let milliseconds = (at.timeIntervalSince(effectiveStart(state)) * 1000).rounded()
+    return max(0, (milliseconds / 1000).rounded(.down))
   }
 }
 
@@ -73,6 +75,13 @@ enum PendingActions {
   }
 }
 
+extension Date {
+  /// The database stores milliseconds, so the lock screen uses the same precision.
+  static var nowInMilliseconds: Date {
+    Date(timeIntervalSince1970: Double(PendingActions.milliseconds(Date())) / 1000)
+  }
+}
+
 extension Notification.Name {
   static let timerChangedFromActivity = Notification.Name("timerChangedFromActivity")
 }
@@ -94,7 +103,7 @@ struct StopTimerIntent: LiveActivityIntent {
   }
 
   func perform() async throws -> some IntentResult {
-    let now = Date()
+    let now = Date.nowInMilliseconds
     PendingActions.add("stop", sessionId: sessionId, at: now)
     for activity in Activity<TimerAttributes>.activities where activity.attributes.sessionId == sessionId {
       var state = activity.content.state
@@ -132,7 +141,7 @@ struct PauseTimerIntent: LiveActivityIntent {
   }
 
   func perform() async throws -> some IntentResult {
-    let now = Date()
+    let now = Date.nowInMilliseconds
     PendingActions.add(pause ? "pause" : "resume", sessionId: sessionId, at: now)
     for activity in Activity<TimerAttributes>.activities where activity.attributes.sessionId == sessionId {
       var state = activity.content.state

@@ -10,6 +10,8 @@ Built with Flutter on Windows; GitHub Actions makes the unsigned `.ipa`, which S
 - Pauses are rows in `pauses` and never count towards a total.
 - iOS ends a Live Activity after 8 hours. The session goes on, and opening the app shows the timer again.
 
+- Backups are JSON files (`Store.exportJson`), saved and picked by `ios/Runner/BackupPlugin.swift`.
+
 Checks: `flutter analyze` and `flutter test`. Swift compiles only in CI.
 
 When installing with Sideloadly, keep app extensions (do not remove PlugIns).
